@@ -491,6 +491,12 @@ def youtube_get_video(video_id: str) -> dict[str, Any]:
                 "default_language": sn.get("defaultLanguage"),
                 "privacy": st.get("privacyStatus"),
                 "publish_at": st.get("publishAt"),
+                # What Studio shows under Visibility. A private video with a
+                # publishAt reads "Scheduled" there; reporting it as "private"
+                # left Claude and Brent describing the same video two ways
+                # (violation #409, 2026-10-27).
+                "visibility": ("scheduled " + st["publishAt"]) if st.get("privacyStatus") == "private"
+                              and st.get("publishAt") else st.get("privacyStatus"),
                 "url": f"https://youtu.be/{video_id}"}
     except Exception as exc:
         return _fail(exc)

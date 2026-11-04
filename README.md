@@ -139,6 +139,7 @@ Add to `.mcp.json`:
 | `TXT2SRT_PATH` | no | Defaults to `txt2srt.py` beside `YT_WRITE_PATH` |
 | `YOUTUBE_ALLOWED_CHANNELS` | no | `UCxxx=Label,UCyyy=Label`; defaults to `_KNOWN` in the wrapped module |
 | `YOUTUBE_DENIED_CHANNELS` | no | Same format; channels to hard-reject |
+| `YT_TOKEN_FILE` | no | Token path, read by the wrapped `yt_write.py`. A token binds to ONE brand account, so each channel that needs writes gets its own server instance with its own token and a one-channel `YOUTUBE_ALLOWED_CHANNELS`. `youtube-eo` in `.mcp.json` is the example: `token-eo.json`, EO Voices only. Unset keeps `~/.config/brent-youtube/token.json`. |
 
 `YT_WRITE_PATH` has no default on purpose. A default path for the one file this
 server bridges would be a silent fallback over an endpoint — the class of bug

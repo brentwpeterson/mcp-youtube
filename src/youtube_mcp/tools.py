@@ -735,6 +735,76 @@ def youtube_update_video(video_id: str, title: str | None = None,
 # 5. Playlists
 # ---------------------------------------------------------------------------
 
+THUMB_MAX_BYTES = 2 * 1024 * 1024  # YouTube's documented limit for thumbnails.set
+
+
+def _thumb_mime(path: Path) -> str:
+    """Image type from the file's own bytes, so a mislabelled extension is caught."""
+    with path.open("rb") as fh:
+        head = fh.read(8)
+    if head.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if head == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    raise ValueError(f"{path.name} is not a JPEG or PNG. YouTube takes only those two.")
+
+
+@mcp.tool()
+def youtube_set_thumbnail(video_id: str, file: str,
+                          dry_run: bool = False) -> dict[str, Any]:
+    """Set or replace a video's custom thumbnail from an image on this machine.
+
+    `file`: absolute path to a JPEG or PNG, 2 MB or smaller, 16:9 (1280x720 is
+    the size YouTube recommends). Works on a public, unlisted, private or
+    scheduled video and changes nothing else on it. On a public video viewers
+    see the new picture right away, though YouTube's image cache can lag.
+
+    The previous custom thumbnail cannot be read back in full or restored
+    through the API, so keep the source image. Costs about 52 quota units.
+    `dry_run` checks the file, the channel and the video without writing.
+    """
+    try:
+        path = Path(file).expanduser()
+        if not path.is_file():
+            raise FileNotFoundError(f"No such file: {path}")
+        size = path.stat().st_size
+        if size > THUMB_MAX_BYTES:
+            raise ValueError(f"{path.name} is {size:,} bytes; YouTube's limit is "
+                             f"{THUMB_MAX_BYTES:,}. Export a smaller JPEG.")
+        mime = _thumb_mime(path)
+        quota_guard(COST_READ * 2 + COST_WRITE, "thumbnails.set")
+        yt = service()
+        with _quiet():
+            chans = assert_safe_channel(yt)
+            resp = yt.videos().list(part="snippet,status", id=video_id).execute()
+        quota_charge(COST_READ * 2, "videos.list + guard")
+        items = resp.get("items", [])
+        if not items:
+            return {"ok": False, "error": "not_found", "message": f"No video {video_id}."}
+        sn = items[0]["snippet"]
+        # videos.list returns any public video, so check ownership explicitly.
+        if sn.get("channelId") not in {c["channel_id"] for c in chans}:
+            return {"ok": False, "error": "not_owned",
+                    "message": f"{video_id} belongs to {sn.get('channelTitle')}, "
+                               "not to the channel this token is bound to."}
+        out = {"ok": True, "video_id": video_id, "title": sn.get("title"),
+               "privacy": items[0].get("status", {}).get("privacyStatus"),
+               "file": str(path), "bytes": size, "mime": mime}
+        if dry_run:
+            return {**out, "dry_run": True}
+        from googleapiclient.http import MediaFileUpload
+        with _quiet():
+            res = yt.thumbnails().set(
+                videoId=video_id,
+                media_body=MediaFileUpload(str(path), mimetype=mime)).execute()
+        quota_charge(COST_WRITE, "thumbnails.set")
+        sizes = (res.get("items") or [{}])[0]
+        return {**out, "thumbnails": {k: v.get("url") for k, v in sizes.items()
+                                      if isinstance(v, dict)}}
+    except Exception as exc:
+        return _fail(exc)
+
+
 @mcp.tool()
 def youtube_playlist_list() -> dict[str, Any]:
     """Every playlist this channel owns, with video counts."""

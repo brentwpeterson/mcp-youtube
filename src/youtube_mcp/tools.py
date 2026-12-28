@@ -182,7 +182,10 @@ def _run_upload(job_id: str, body: dict[str, Any], file: str,
         yt = service()
         media = MediaFileUpload(file, chunksize=8 * 1024 * 1024, resumable=True)
         req = yt.videos().insert(
-            part="snippet,status,recordingDetails", body=body, media_body=media)
+            part="snippet,status,recordingDetails"
+                 + (",paidProductPlacementDetails"
+                    if "paidProductPlacementDetails" in body else ""),
+            body=body, media_body=media)
 
         resp, last = None, -1
         while resp is None:
@@ -260,6 +263,7 @@ def youtube_upload_video(
     recording_date: str | None = None,
     playlist_id: str | None = None,
     record_json: str | None = None,
+    paid_promotion: bool | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Upload a video. Returns a job_id IMMEDIATELY -- poll `youtube_upload_status`.
@@ -286,6 +290,7 @@ def youtube_upload_video(
         recording_date: ISO8601 when it was recorded.
         playlist_id: Add to this playlist after a verified upload.
         record_json: Absolute path to write the {youtube_url, ...} payload to.
+        paid_promotion: True when the video carries a sponsor read or paid placement.
         dry_run: Validate and show the request body without uploading.
     """
     tags = tags or []
@@ -326,6 +331,8 @@ def youtube_upload_video(
             body["status"]["publishAt"] = publish_at
         if recording_date:
             body["recordingDetails"] = {"recordingDate": recording_date}
+        if paid_promotion is not None:
+            body["paidProductPlacementDetails"] = {"hasPaidProductPlacement": paid_promotion}
 
         if dry_run:
             return {"ok": True, "dry_run": True, "file": file,
@@ -478,7 +485,8 @@ def youtube_get_video(video_id: str) -> dict[str, Any]:
     try:
         yt = service()
         with _quiet():
-            resp = yt.videos().list(part="snippet,status", id=video_id).execute()
+            resp = yt.videos().list(part="snippet,status,paidProductPlacementDetails",
+                                    id=video_id).execute()
         quota_charge(COST_READ, "videos.list")
         items = resp.get("items", [])
         if not items:
@@ -491,6 +499,8 @@ def youtube_get_video(video_id: str) -> dict[str, Any]:
                 "default_language": sn.get("defaultLanguage"),
                 "privacy": st.get("privacyStatus"),
                 "publish_at": st.get("publishAt"),
+                "paid_promotion": items[0].get("paidProductPlacementDetails", {})
+                                          .get("hasPaidProductPlacement"),
                 # What Studio shows under Visibility. A private video with a
                 # publishAt reads "Scheduled" there; reporting it as "private"
                 # left Claude and Brent describing the same video two ways
@@ -640,6 +650,7 @@ def youtube_update_video(video_id: str, title: str | None = None,
                          tags: list[str] | None = None,
                          privacy: str | None = None,
                          publish_at: str | None = None,
+                         paid_promotion: bool | None = None,
                          dry_run: bool = False) -> dict[str, Any]:
     """Edit a video's title, description, tags, visibility or publish schedule.
 
@@ -657,12 +668,14 @@ def youtube_update_video(video_id: str, title: str | None = None,
     privacyStatus=private for publishAt, so this forces private for you rather
     than letting the API return an opaque 400. An unlisted video therefore
     cannot be scheduled without going private first, which this handles.
+    `paid_promotion`: Studio's paid promotion box. True for a sponsor read.
     """
     try:
         if (title is None and description is None and tags is None
-                and privacy is None and publish_at is None):
+                and privacy is None and publish_at is None
+                and paid_promotion is None):
             raise ValueError("Nothing to change. Pass title, description, "
-                             "tags, privacy or publish_at.")
+                             "tags, privacy, publish_at or paid_promotion.")
         if privacy is not None and privacy not in ("private", "unlisted", "public"):
             raise ValueError(f"privacy must be private, unlisted or public; got {privacy!r}.")
         if tags is not None and len(tags) > MAX_TAGS:
@@ -670,7 +683,8 @@ def youtube_update_video(video_id: str, title: str | None = None,
         yt = service()
         with _quiet():
             assert_safe_channel(yt)
-            resp = yt.videos().list(part="snippet,status", id=video_id).execute()
+            resp = yt.videos().list(part="snippet,status,paidProductPlacementDetails",
+                                    id=video_id).execute()
         quota_charge(COST_READ * 2, "videos.list + guard")
         items = resp.get("items", [])
         if not items:
@@ -714,6 +728,11 @@ def youtube_update_video(video_id: str, title: str | None = None,
                 status_body["privacyStatus"] = privacy
                 changes["privacy"] = [st.get("privacyStatus"), privacy]
 
+        if paid_promotion is not None:
+            changes["paid_promotion"] = [
+                items[0].get("paidProductPlacementDetails", {})
+                        .get("hasPaidProductPlacement"), paid_promotion]
+
         snippet_changed = title is not None or description is not None or tags is not None
         if dry_run:
             return {"ok": True, "dry_run": True, "id": video_id, "changes": changes}
@@ -726,6 +745,11 @@ def youtube_update_video(video_id: str, title: str | None = None,
                 yt.videos().update(part="status",
                                    body={"id": video_id, "status": status_body}).execute()
                 quota_charge(COST_WRITE, f"videos.update status {video_id}")
+            if paid_promotion is not None:
+                yt.videos().update(part="paidProductPlacementDetails", body={
+                    "id": video_id, "paidProductPlacementDetails": {
+                        "hasPaidProductPlacement": paid_promotion}}).execute()
+                quota_charge(COST_WRITE, f"videos.update paid promotion {video_id}")
         return {"ok": True, "id": video_id, "changes": changes, "quota": quota_read()}
     except Exception as exc:
         return _fail(exc)

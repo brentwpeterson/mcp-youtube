@@ -99,7 +99,7 @@ isn't one. `youtube_upload_status` returns a `still_manual` reminder instead.
 | `youtube_transcript_to_srt` | Speaker-timestamped `.txt` → `.srt` |
 | `youtube_get_video` | Read metadata |
 | `youtube_list_channel_videos` | Whole catalog to a JSON file (tags, chapters, captions, playlists, stats); returns counts. ~1 unit per 50 videos |
-| `youtube_update_video` | Partial edit; unpassed fields keep their values |
+| `youtube_update_video` | Partial edit; unpassed fields keep their values. `paid_promotion` sets the paid promotion box (also on `youtube_upload_video`) |
 | `youtube_set_thumbnail` | Set or replace the custom thumbnail from a local JPEG/PNG, 2 MB max; checks the channel owns the video; `dry_run` available |
 | `youtube_playlist_list` | |
 | `youtube_playlist_create` | Idempotent by title |
